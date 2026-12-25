@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Poker DB Studio — テキサスホールデム対戦 &amp; RDB戦績分析</title>
+  <meta name="description" content="15テーブル構成の関係データベース(SQLite3)を用いたテキサスホールデムポーカー対戦・トータル戦績分析・SQL探索アプリケーション。" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2314221c'/><text x='16' y='23' text-anchor='middle' font-size='20' fill='%23d4af5a'>♠</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+JP:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header & Navigation -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-suit" aria-hidden="true">♠</span>
+        <div class="brand-text">
+          <h1>Poker DB Studio</h1>
+          <span class="brand-sub" id="dbBadge">15 Tables · SQLite3 RDB</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="メインナビゲーション">
+        <button class="nav-tab active" data-tab="play" id="tabPlay">対戦テーブル</button>
+        <button class="nav-tab" data-tab="stats" id="tabStats">トータル戦績</button>
+        <button class="nav-tab" data-tab="history" id="tabHistory">履歴・リプレイ</button>
+        <button class="nav-tab" data-tab="db" id="tabDb">DB設計・SQL</button>
+      </nav>
+
+      <div class="player-controls">
+        <div class="bankroll-pill" title="現在のバンクロール残高">
+          <span class="pill-label">残高</span>
+          <span class="pill-value mono" id="headerBankroll">10,000</span>
+        </div>
+        <select id="playerSelect" class="select-compact" aria-label="プレイヤー選択"></select>
+        <button class="btn btn-ghost btn-sm" id="btnOpenNewPlayer">＋新規</button>
+      </div>
+    </header>
+
+    <!-- Toast Notification Container -->
+    <div id="toastArea" class="toast-area" aria-live="polite"></div>
+
+    <!-- Main Content Views -->
+    <main class="main-content">
+
+      <!-- ================================================================ -->
+      <!-- VIEW 1: POKER PLAY TABLE                                         -->
+      <!-- ================================================================ -->
+      <section id="view-play" class="view active">
+        <!-- Setup Lobby (shown when no session is active) -->
+        <div id="lobbyPanel" class="lobby-panel">
+          <div class="lobby-header">
+            <h2>テキサスホールデム 卓設定</h2>
+            <p>プレイしたすべてのハンド・アクション・役・チップ推移は 15テーブルの RDB に自動保存されます。</p>
+          </div>
+
+          <div class="lobby-grid">
+            <div class="panel-card">
+              <h3>1. レート・ルールを選択 <span class="schema-tag">game_variants</span></h3>
+              <div id="variantList" class="variant-cards"></div>
+            </div>
+
+            <div class="panel-card">
+              <h3>2. 対戦AI人数を選択 <span class="schema-tag">players × ai_styles</span></h3>
+              <div class="ai-count-row">
+                <label for="aiCountSlider">CPUプレイヤー数: <strong id="aiCountValue" class="mono">5名</strong>（最大6人卓）</label>
+                <input type="range" id="aiCountSlider" min="1" max="5" value="5" />
+              </div>
+              <div id="aiRosterPreview" class="ai-roster-list"></div>
+              <div class="lobby-cta">
+                <button class="btn btn-gold btn-lg" id="btnStartSession">テーブルに着席して開始</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Table Workspace -->
+        <div id="tableWorkspace" class="table-workspace hidden">
+          <div class="table-stage-col">
+            <div class="table-meta-bar">
+              <div class="meta-group">
+                <span class="meta-pill" id="metaVariant">カジュアル (10/20)</span>
+                <span class="meta-pill mono" id="metaHandNo">Hand #1</span>
+                <span class="meta-pill" id="metaStreet">PREFLOP</span>
+              </div>
+              <div class="meta-actions">
+                <button class="btn btn-ghost btn-sm" id="btnRebuy">リバイ補充</button>
+                <button class="btn btn-danger-outline btn-sm" id="btnEndSession">キャッシュアウトして終了</button>
+              </div>
+            </div>
+
+            <!-- Felt Table Canvas -->
+            <div class="poker-felt-wrap">
+              <div class="poker-rail">
+                <div class="poker-felt">
+                  <!-- Seats rendered dynamically around the felt -->
+                  <div id="seatsLayer" class="seats-layer"></div>
+
+                  <!-- Center Pot & Community Cards -->
+                  <div class="table-center">
+                    <div class="pot-display">
+                      <span class="pot-label">POT</span>
+                      <span class="pot-value mono" id="potAmount">0</span>
+                    </div>
+                    <div id="communityCards" class="community-cards"></div>
+                    <div id="handHintBadge" class="hand-hint hidden"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Showdown / Completion Banner -->
+            <div id="showdownBanner" class="showdown-banner hidden">
+              <div class="showdown-info">
+                <div class="showdown-title" id="showdownText"></div>
+                <div class="showdown-sub" id="showdownSub">RDBに戦績・アクション履歴・チップ取引を保存しました。</div>
+              </div>
+              <div class="showdown-btns">
+                <button class="btn btn-gold" id="btnNextHand">次のハンドへ</button>
+                <button class="btn btn-ghost" id="btnViewStatsAfterHand">戦績を確認</button>
+              </div>
+            </div>
+
+            <!-- Action Controls Bar -->
+            <div id="actionBar" class="action-bar">
+              <div id="turnPrompt" class="turn-prompt">アクションを選択してください</div>
+              <div id="actionButtonsRow" class="action-buttons-row">
+                <button class="btn btn-fold" id="btnFold">フォールド</button>
+                <button class="btn btn-check" id="btnCheckCall">チェック</button>
+                <div class="raise-group" id="raiseGroup">
+                  <div class="quick-bets">
+                    <button class="btn-chip" data-mult="min" id="btnQuickMin">最小</button>
+                    <button class="btn-chip" data-mult="half" id="btnQuickHalf">1/2 Pot</button>
+                    <button class="btn-chip" data-mult="pot" id="btnQuickPot">Pot</button>
+                    <button class="btn-chip" data-mult="allin" id="btnQuickAllin">All-in</button>
+                  </div>
+                  <div class="raise-slider-row">
+                    <input type="range" id="raiseSlider" min="20" max="1000" step="10" value="40" />
+                    <input type="number" id="raiseInput" class="mono raise-input" value="40" />
+                    <button class="btn btn-gold" id="btnRaise">レイズ</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Sidebar: Live Hand Action Log -->
+          <aside class="action-log-panel">
+            <div class="panel-header-sm">
+              <h3>アクションログ</h3>
+              <span class="schema-tag">hand_actions</span>
+            </div>
+            <div id="liveActionLog" class="live-action-log"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- VIEW 2: TOTAL STATS DASHBOARD                                    -->
+      <!-- ================================================================ -->
+      <section id="view-stats" class="view">
+        <div class="section-header">
+          <div>
+            <h2>トータル戦績分析</h2>
+            <p>SQLビュー（<code>v_player_total_stats</code> 等）とウィンドウ関数によりリアルタイム集計された戦績データです。</p>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="btnRefreshStats">再集計</button>
+        </div>
+
+        <!-- KPI Summary Strip -->
+        <div id="kpiGrid" class="kpi-grid"></div>
+
+        <!-- Profit Chart & Action Style -->
+        <div class="stats-row-2col">
+          <div class="panel-card">
+            <div class="panel-header-sm">
+              <h3>累計収支推移（ハンド別）</h3>
+              <span class="schema-tag">SUM() OVER Window</span>
+            </div>
+            <div id="profitChartContainer" class="chart-container"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header-sm">
+              <h3>プレイスタイル指標</h3>
+              <span class="schema-tag">hand_players / hand_actions</span>
+            </div>
+            <div id="styleMetricsBox" class="style-metrics-box"></div>
+          </div>
+        </div>
+
+        <!-- Position Stats & Hand Rank Distribution -->
+        <div class="stats-row-2col">
+          <div class="panel-card">
+            <div class="panel-header-sm">
+              <h3>ポジション別戦績</h3>
+              <span class="schema-tag">v_player_position_stats</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table" id="positionStatsTable">
+                <thead>
+                  <tr>
+                    <th>ポジション</th>
+                    <th class="num">ハンド数</th>
+                    <th class="num">勝率</th>
+                    <th class="num">VPIP</th>
+                    <th class="num">PFR</th>
+                    <th class="num">累計収支</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header-sm">
+              <h3>成立役別 出現回数・勝率</h3>
+              <span class="schema-tag">v_player_hand_rank_stats</span>
+            </div>
+            <div id="handRankBars" class="rank-bars"></div>
+          </div>
+        </div>
+
+        <!-- Rivals & Achievements -->
+        <div class="stats-row-2col">
+          <div class="panel-card">
+            <div class="panel-header-sm">
+              <h3>AI対戦相手別 戦績</h3>
+              <span class="schema-tag">Self-JOIN hand_players</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table" id="rivalsTable">
+                <thead>
+                  <tr>
+                    <th>対戦相手</th>
+                    <th>スタイル</th>
+                    <th class="num">同卓数</th>
+                    <th class="num">勝敗 (自/相)</th>
+                    <th class="num">同卓収支</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header-sm">
+              <h3>獲得実績</h3>
+              <span class="schema-tag">achievements × player_achievements</span>
+            </div>
+            <div id="achievementsGrid" class="achievements-grid"></div>
+          </div>
+        </div>
+
+        <!-- Chip Transaction Ledger -->
+        <div class="panel-card">
+          <div class="panel-header-sm">
+            <h3>チップ取引台帳（直近25件）</h3>
+            <span class="schema-tag">chip_transactions</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="transactionsTable">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>種別</th>
+                  <th class="num">増減</th>
+                  <th class="num">残高/スタック</th>
+                  <th>内容</th>
+                  <th>日時</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- VIEW 3: HAND HISTORY & REPLAY                                    -->
+      <!-- ================================================================ -->
+      <section id="view-history" class="view">
+        <div class="section-header">
+          <div>
+            <h2>セッション履歴 &amp; ハンドリプレイ</h2>
+            <p>過去の全ハンドのホールカード・コミュニティカード・ストリート別アクション履歴を確認できます。</p>
+          </div>
+        </div>
+
+        <div class="history-layout">
+          <!-- Sessions List -->
+          <div class="panel-card history-sessions-col">
+            <div class="panel-header-sm">
+              <h3>セッション一覧</h3>
+              <span class="schema-tag">v_session_summary</span>
+            </div>
+            <div id="sessionList" class="session-list"></div>
+          </div>
+
+          <!-- Hands List -->
+          <div class="panel-card history-hands-col">
+            <div class="panel-header-sm">
+              <h3 id="handsListTitle">全ハンド履歴</h3>
+              <span class="schema-tag">v_hand_history_detail</span>
+            </div>
+            <div id="handsHistoryList" class="hands-history-list"></div>
+          </div>
+
+          <!-- Hand Replay Detail -->
+          <div class="panel-card history-detail-col">
+            <div class="panel-header-sm">
+              <h3>ハンド詳細リプレイ</h3>
+              <span class="schema-tag">hands · community_cards · hand_actions</span>
+            </div>
+            <div id="handDetailBox" class="hand-detail-box">
+              <p class="empty-hint">左のハンド一覧から任意のハンドを選択すると、ボード・全参加者の手札・アクション履歴を表示します。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- VIEW 4: DATABASE SCHEMA & SQL EXPLORER                           -->
+      <!-- ================================================================ -->
+      <section id="view-db" class="view">
+        <div class="section-header">
+          <div>
+            <h2>データベース設計 &amp; SQLエクスプローラ</h2>
+            <p>課題要件（10テーブル以上）を満たす正規化15テーブル・5ビュー・2トリガー・10インデックスの構造と生データを確認・検索できます。</p>
+          </div>
+          <div id="dbCounters" class="db-counters"></div>
+        </div>
+
+        <div class="db-layout">
+          <!-- Left: Table & View Sidebar -->
+          <div class="panel-card db-sidebar">
+            <div class="panel-header-sm">
+              <h3>テーブル一覧 (15)</h3>
+            </div>
+            <div id="dbTableList" class="db-object-list"></div>
+
+            <div class="panel-header-sm" style="margin-top: 16px;">
+              <h3>ビュー一覧 (5)</h3>
+            </div>
+            <div id="dbViewList" class="db-object-list"></div>
+          </div>
+
+          <!-- Right: Inspector + SQL Runner -->
+          <div class="db-main-col">
+            <!-- Selected Table Schema & Rows -->
+            <div class="panel-card">
+              <div class="panel-header-sm">
+                <h3 id="selectedDbObjectTitle">テーブル構造 &amp; データ</h3>
+                <span class="schema-tag mono" id="selectedDbObjectCount"></span>
+              </div>
+              <div id="selectedTableSchema" class="schema-columns-wrap"></div>
+              <div id="selectedTableData" class="table-scroll" style="max-height: 290px;"></div>
+            </div>
+
+            <!-- Read-Only SQL Playground -->
+            <div class="panel-card">
+              <div class="panel-header-sm">
+                <h3>SQLクエリ実行（参照専用 SELECT）</h3>
+                <div class="preset-sql-btns" id="presetSqlBtns"></div>
+              </div>
+              <textarea id="sqlEditor" class="sql-editor mono" rows="5" spellcheck="false">SELECT * FROM v_player_total_stats ORDER BY total_net_profit DESC;</textarea>
+              <div class="sql-toolbar">
+                <span class="sql-note">※ SQLite Read-Only 接続で実行されるため、データ改ざんの心配なく安全にクエリ検証できます。</span>
+                <button class="btn btn-gold btn-sm" id="btnRunSql">SQLを実行</button>
+              </div>
+              <div id="sqlResultBox" class="table-scroll" style="max-height: 280px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Create New Human Player -->
+  <div id="newPlayerModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="newPlayerTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="newPlayerTitle">新規プレイヤー作成</h3>
+        <button class="btn-icon" id="btnCloseNewPlayer" aria-label="閉じる">✕</button>
+      </div>
+      <form id="newPlayerForm" class="modal-form">
+        <label>
+          プレイヤー表示名
+          <input type="text" id="newPlayerName" placeholder="例: タロウ" maxlength="24" required />
+        </label>
+        <label>
+          初期バンクロール（チップ）
+          <input type="number" id="newPlayerBankroll" value="10000" min="1000" max="1000000" step="1000" required />
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="btnCancelNewPlayer">キャンセル</button>
+          <button type="submit" class="btn btn-gold">作成して切り替え</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
